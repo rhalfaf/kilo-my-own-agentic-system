@@ -28,4 +28,5 @@ procesu redakcyjnego. Decyzje zapisujemy jako krótkie dokumenty ADR
 | ADR | Tytuł | Status | Data |
 | --- | --- | --- | --- |
 | [0001](0001-mvp-scope.md) | Zakres MVP systemu redakcyjnego | Accepted | 2026-12-27 |
-| [0002](0002-phase-1-technology-proposal.md) | Propozycja technologii dla fazy pierwszej | Proposed | 2026-12-27 |
+| [0002](0002-phase-1-technology-stack.md) | Stos technologiczny dla fazy pierwszej | Accepted | 2026-12-27 |
+| [0003](0003-editorial-workflow.md) | Workflow, model danych i API fazy pierwszej | Accepted | 2026-12-27 |

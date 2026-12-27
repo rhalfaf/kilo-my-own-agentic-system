@@ -1,6 +1,6 @@
-# ADR 0002: Propozycja technologii dla fazy pierwszej
+# ADR 0002: Stos technologiczny dla fazy pierwszej
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Data:** 2026-12-27
 
 ## Założenie dotyczące fazy pierwszej
@@ -15,9 +15,9 @@ deterministycznych odpowiedzi.
 Wybór dostawcy modelu i wyszukiwania źródeł nie jest więc blokadą dla rozpoczęcia
 prac nad fundamentem aplikacji.
 
-## Proponowana architektura
+## Przyjęty stos i architektura
 
-Modularny monolit, bez mikroserwisów:
+Przyjmujemy modularny monolit, bez mikroserwisów:
 
 - frontend Angular jako osobna aplikacja SPA;
 - jeden backend Spring Boot udostępniający REST API i egzekwujący przejścia
@@ -25,10 +25,10 @@ Modularny monolit, bez mikroserwisów:
 - osobna baza PostgreSQL dla systemu redakcyjnego;
 - lokalne środowisko developerskie uruchamiane przez Docker Compose.
 
-Wersje głównych narzędzi należy dobrać i przypiąć przy rozpoczęciu
-implementacji. Proponowany punkt wyjścia to Java 21 i stos zgodny z używanym
-już blogiem, aby ograniczyć różnice technologiczne. Nie oznacza to współdzielenia
-kodu, bazy ani wdrożenia z blogiem.
+Przyjmujemy Java 21 oraz technologie backendu i frontendu wymienione poniżej.
+Wersje głównych narzędzi należy dobrać i przypiąć przy rozpoczęciu implementacji,
+preferując zgodność z używanym już blogiem, aby ograniczyć różnice
+technologiczne. Nie oznacza to współdzielenia kodu, bazy ani wdrożenia z blogiem.
 
 ## Zależności backendu
 
@@ -83,6 +83,8 @@ W pierwszej fazie nie dodajemy:
 - SDK konkretnego dostawcy LLM ani frameworka agentowego;
 - zewnętrznego API wyszukiwania i pobierania źródeł;
 - Redis, RabbitMQ, Kafka ani osobnej kolejki zadań;
+- Temporal w fazie pierwszej; jego przydatność ocenimy ponownie w późniejszej
+  fazie, gdy pojawią się rzeczywiste, długotrwałe przebiegi agentowe;
 - bazy wektorowej, RAG ani mikroserwisów.
 
 Backend powinien zdefiniować wąskie interfejsy dla generowania tematów,
@@ -100,7 +102,7 @@ na tym etapie uzasadnienia dla osobnego brokera wiadomości.
 2. Jaki mechanizm logowania będzie używany poza środowiskiem lokalnym?
 3. Czy podgląd Markdown jest wymagany już w pierwszym panelu?
 
-## Konsekwencje proponowanego podejścia
+## Konsekwencje decyzji
 
 - Można rozpocząć pracę nad modelem domenowym, API, panelem i testami bez
   uzależniania projektu od konkretnego dostawcy AI.
