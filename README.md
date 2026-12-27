@@ -8,23 +8,36 @@ developmentu.
 ## Wymagania
 
 - Java 21
+- Docker z Docker Compose
 
 Maven jest dostarczany przez Maven Wrapper.
 
-## Uruchomienie backendu
+## Uruchomienie lokalne
 
-W Windows:
+Uruchom PostgreSQL:
+
+```powershell
+docker compose up -d
+```
+
+Następnie uruchom backend (Windows):
 
 ```powershell
 .\mvnw.cmd spring-boot:run
 ```
 
-Aplikacja nasłuchuje domyślnie na `http://localhost:8080`. Port można zmienić,
-ustawiając zmienną środowiskową `SERVER_PORT`. Endpoint health jest dostępny
-pod `http://localhost:8080/actuator/health`.
+Aplikacja nasłuchuje domyślnie na `http://localhost:8080`; health check jest pod
+`http://localhost:8080/actuator/health`. Dane połączenia z bazą i port aplikacji
+można nadpisać zmiennymi `DATABASE_URL`, `DATABASE_USERNAME`,
+`DATABASE_PASSWORD` i `SERVER_PORT`. Domyślne dane bazy są przeznaczone wyłącznie
+do lokalnego developmentu.
 
 ## Testy
 
 ```powershell
 .\mvnw.cmd test
 ```
+
+Test integracyjny uruchamia PostgreSQL w Testcontainers i sprawdza wykonanie
+migracji Flyway. Po zakończeniu pracy zatrzymaj bazę poleceniem
+`docker compose down`; dane zostaną zachowane w wolumenie.
