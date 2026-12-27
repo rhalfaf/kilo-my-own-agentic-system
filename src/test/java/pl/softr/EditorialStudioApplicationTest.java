@@ -1,30 +1,56 @@
 package pl.softr;
 
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import pl.softr.editorial.persistence.entity.TopicProposal;
-import pl.softr.editorial.persistence.entity.TopicProposalStatus;
-import pl.softr.editorial.persistence.repository.TopicProposalRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
-import jakarta.persistence.EntityManager;
+import pl.softr.editorial.persistence.entity.ArticleProject;
+import pl.softr.editorial.persistence.entity.ArticleProjectStatus;
+import pl.softr.editorial.persistence.entity.TopicProposal;
+import pl.softr.editorial.persistence.entity.TopicProposalStatus;
+import pl.softr.editorial.persistence.entity.WorkflowEvent;
+import pl.softr.editorial.persistence.repository.ArticleProjectRepository;
+import pl.softr.editorial.persistence.repository.TopicProposalRepository;
+import pl.softr.editorial.persistence.repository.WorkflowEventRepository;
 
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
 @Testcontainers
-@SpringBootTest
+@SpringBootTest(properties = {
+        "EDITORIAL_ADMIN_USERNAME=test-admin",
+        "EDITORIAL_ADMIN_PASSWORD=test-password"
+})
+@AutoConfigureMockMvc
 class EditorialStudioApplicationTest {
+    private static final String ADMIN_USERNAME = "test-admin";
+    private static final String ADMIN_PASSWORD = "test-password";
+
     @Container
     @ServiceConnection
     private static final PostgreSQLContainer POSTGRES =
             new PostgreSQLContainer("postgres:18.7-alpine");
+
+    @Autowired
+    private MockMvc mockMvc;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -33,7 +59,21 @@ class EditorialStudioApplicationTest {
     private TopicProposalRepository topicProposalRepository;
 
     @Autowired
+    private ArticleProjectRepository articleProjectRepository;
+
+    @Autowired
+    private WorkflowEventRepository workflowEventRepository;
+
+    @Autowired
     private EntityManager entityManager;
+
+    @BeforeEach
+    void clearEditorialData() {
+        jdbcTemplate.execute("""
+                TRUNCATE TABLE workflow_events, review_runs, draft_versions,
+                    article_projects, topic_proposals CASCADE
+                """);
+    }
 
     @Test
     void applicationStartsAndFlywayCreatesEditorialSchema() {
@@ -50,11 +90,11 @@ class EditorialStudioApplicationTest {
                   )
                 """, Integer.class);
         String appliedMigration = jdbcTemplate.queryForObject(
-                "SELECT version FROM flyway_schema_history WHERE success = true",
+                "SELECT MAX(version) FROM flyway_schema_history WHERE success = true",
                 String.class);
 
         Assertions.assertEquals(5, editorialTables);
-        Assertions.assertEquals("1", appliedMigration);
+        Assertions.assertEquals("2", appliedMigration);
     }
 
     @Test
@@ -69,7 +109,8 @@ class EditorialStudioApplicationTest {
                 "Why this topic matters",
                 "A practical angle",
                 List.of(source),
-                TopicProposalStatus.PROPOSED);
+                TopicProposalStatus.PROPOSED,
+                true);
 
         topicProposalRepository.saveAndFlush(proposal);
         entityManager.clear();
@@ -78,5 +119,107 @@ class EditorialStudioApplicationTest {
         Assertions.assertEquals("Example editorial topic", reloaded.getTopic());
         Assertions.assertEquals(List.of(source), reloaded.getProposedSources());
         Assertions.assertEquals(TopicProposalStatus.PROPOSED, reloaded.getStatus());
+        Assertions.assertTrue(reloaded.isSimulated());
+    }
+
+    @Test
+    void topicProposalApiRequiresAdminAuthentication() throws Exception {
+        mockMvc.perform(get("/api/topic-proposals"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void authenticatedAdminCanFetchCsrfTokenForStateChangingRequests() throws Exception {
+        mockMvc.perform(get("/api/csrf").with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(jsonPath("$.headerName").value("X-CSRF-TOKEN"));
+    }
+
+    @Test
+    void generatesClearlyMarkedProposalsAndCanFilterThem() throws Exception {
+        mockMvc.perform(post("/api/topic-proposals/generate")
+                        .with(admin())
+                        .with(csrf()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$").isArray())
+                .andExpect(jsonPath("$[0].simulated").value(true));
+
+        Assertions.assertEquals(3L, topicProposalRepository.count());
+        Assertions.assertTrue(topicProposalRepository.findAll().stream()
+                .allMatch(TopicProposal::isSimulated));
+
+        mockMvc.perform(get("/api/topic-proposals")
+                        .param("status", "PROPOSED")
+                        .with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(3));
+    }
+
+    @Test
+    void humanSelectionCreatesProjectAndAuditEvent() throws Exception {
+        generateProposals();
+        TopicProposal proposal = topicProposalRepository.findAll().getFirst();
+
+        mockMvc.perform(post("/api/topic-proposals/{proposalId}/select", proposal.getId())
+                        .with(admin())
+                        .with(csrf()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.topicProposalId").value(proposal.getId().toString()))
+                .andExpect(jsonPath("$.projectStatus").value("TOPIC_SELECTED"));
+
+        ArticleProject project = articleProjectRepository
+                .findByTopicProposalId(proposal.getId()).orElseThrow();
+        Assertions.assertEquals(ArticleProjectStatus.TOPIC_SELECTED, project.getStatus());
+        Assertions.assertEquals(TopicProposalStatus.SELECTED,
+                topicProposalRepository.findById(proposal.getId()).orElseThrow().getStatus());
+
+        List<WorkflowEvent> events =
+                workflowEventRepository.findAllByArticleProjectIdOrderByCreatedAtDesc(
+                        project.getId());
+        Assertions.assertEquals(1, events.size());
+        Assertions.assertEquals("test-admin", events.getFirst().getActorName());
+        Assertions.assertEquals("TOPIC_SELECTED", events.getFirst().getAction());
+
+        mockMvc.perform(post("/api/topic-proposals/{proposalId}/select", proposal.getId())
+                        .with(admin())
+                        .with(csrf()))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void humanCanRejectProposalAndTheDecisionIsAudited() throws Exception {
+        generateProposals();
+        TopicProposal proposal = topicProposalRepository.findAll().getFirst();
+
+        mockMvc.perform(post("/api/topic-proposals/{proposalId}/reject", proposal.getId())
+                        .with(admin())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("""
+                                {"comment":"Poza zakresem na ten moment"}
+                                """))
+                .andExpect(status().isNoContent());
+
+        Assertions.assertEquals(TopicProposalStatus.REJECTED,
+                topicProposalRepository.findById(proposal.getId()).orElseThrow().getStatus());
+        List<WorkflowEvent> events =
+                workflowEventRepository.findAllByTopicProposalIdOrderByCreatedAtDesc(
+                        proposal.getId());
+        Assertions.assertEquals(1, events.size());
+        Assertions.assertEquals("test-admin", events.getFirst().getActorName());
+        Assertions.assertEquals("TOPIC_REJECTED", events.getFirst().getAction());
+        Assertions.assertEquals("Poza zakresem na ten moment", events.getFirst().getComment());
+    }
+
+    private void generateProposals() throws Exception {
+        mockMvc.perform(post("/api/topic-proposals/generate")
+                        .with(admin())
+                        .with(csrf()))
+                .andExpect(status().isCreated());
+    }
+
+    private RequestPostProcessor admin() {
+        return httpBasic(ADMIN_USERNAME, ADMIN_PASSWORD);
     }
 }

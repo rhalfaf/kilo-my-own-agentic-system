@@ -38,6 +38,9 @@ public class TopicProposal {
     @Column(name = "status", nullable = false, length = 16)
     private TopicProposalStatus status;
 
+    @Column(name = "simulated", nullable = false)
+    private boolean simulated;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -51,13 +54,15 @@ public class TopicProposal {
             String rationale,
             String angle,
             List<Map<String, Object>> proposedSources,
-            TopicProposalStatus status) {
+            TopicProposalStatus status,
+            boolean simulated) {
         this.id = id;
         this.topic = topic;
         this.rationale = rationale;
         this.angle = angle;
         this.proposedSources = proposedSources;
         this.status = status;
+        this.simulated = simulated;
     }
 
     public UUID getId() {
@@ -84,7 +89,27 @@ public class TopicProposal {
         return status;
     }
 
+    public boolean isSimulated() {
+        return simulated;
+    }
+
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public void markSelected() {
+        ensureProposed();
+        status = TopicProposalStatus.SELECTED;
+    }
+
+    public void markRejected() {
+        ensureProposed();
+        status = TopicProposalStatus.REJECTED;
+    }
+
+    private void ensureProposed() {
+        if (status != TopicProposalStatus.PROPOSED) {
+            throw new IllegalStateException("Only a proposed topic can be selected or rejected");
+        }
     }
 }

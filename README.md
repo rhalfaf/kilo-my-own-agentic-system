@@ -23,14 +23,22 @@ docker compose up -d
 Następnie uruchom backend (Windows):
 
 ```powershell
+$env:EDITORIAL_ADMIN_USERNAME = "admin"
+$env:EDITORIAL_ADMIN_PASSWORD = "ustaw-lokalne-haslo"
 .\mvnw.cmd spring-boot:run
 ```
 
-Aplikacja nasłuchuje domyślnie na `http://localhost:8080`; health check jest pod
+Backend jest domyślnie dostępny tylko lokalnie pod `http://localhost:8080`;
+health check jest pod
 `http://localhost:8080/actuator/health`. Dane połączenia z bazą i port aplikacji
 można nadpisać zmiennymi `DATABASE_URL`, `DATABASE_USERNAME`,
-`DATABASE_PASSWORD` i `SERVER_PORT`. Domyślne dane bazy są przeznaczone wyłącznie
-do lokalnego developmentu.
+`DATABASE_PASSWORD`, `SERVER_PORT` i `SERVER_ADDRESS`. Backend wymaga też ustawienia
+`EDITORIAL_ADMIN_USERNAME` i `EDITORIAL_ADMIN_PASSWORD`; służą one do lokalnego
+uwierzytelniania HTTP Basic. Domyślne dane bazy są przeznaczone wyłącznie do
+lokalnego developmentu.
+
+API propozycji wymaga zalogowania. Przed żądaniami zmieniającymi stan pobierz
+token CSRF przez `GET /api/csrf` i odeślij go w nagłówku wskazanym w odpowiedzi.
 
 ## Testy
 

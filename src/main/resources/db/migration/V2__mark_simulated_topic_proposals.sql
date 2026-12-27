@@ -1,0 +1,2 @@
+ALTER TABLE topic_proposals
+    ADD COLUMN simulated BOOLEAN NOT NULL DEFAULT TRUE;
