@@ -35,6 +35,9 @@ public class DraftVersion {
     @Column(name = "creator_type", nullable = false, length = 8)
     private DraftCreatorType creatorType;
 
+    @Column(name = "simulated", nullable = false)
+    private boolean simulated;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -47,12 +50,14 @@ public class DraftVersion {
             UUID articleProjectId,
             int versionNumber,
             String contentMarkdown,
-            DraftCreatorType creatorType) {
+            DraftCreatorType creatorType,
+            boolean simulated) {
         this.id = id;
         this.articleProjectId = articleProjectId;
         this.versionNumber = versionNumber;
         this.contentMarkdown = contentMarkdown;
         this.creatorType = creatorType;
+        this.simulated = simulated;
     }
 
     public UUID getId() {
@@ -73,6 +78,10 @@ public class DraftVersion {
 
     public DraftCreatorType getCreatorType() {
         return creatorType;
+    }
+
+    public boolean isSimulated() {
+        return simulated;
     }
 
     public Instant getCreatedAt() {

@@ -16,10 +16,13 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import pl.softr.editorial.persistence.entity.ArticleProject;
 import pl.softr.editorial.persistence.entity.ArticleProjectStatus;
+import pl.softr.editorial.persistence.entity.DraftCreatorType;
+import pl.softr.editorial.persistence.entity.DraftVersion;
 import pl.softr.editorial.persistence.entity.TopicProposal;
 import pl.softr.editorial.persistence.entity.TopicProposalStatus;
 import pl.softr.editorial.persistence.entity.WorkflowEvent;
 import pl.softr.editorial.persistence.repository.ArticleProjectRepository;
+import pl.softr.editorial.persistence.repository.DraftVersionRepository;
 import pl.softr.editorial.persistence.repository.TopicProposalRepository;
 import pl.softr.editorial.persistence.repository.WorkflowEventRepository;
 
@@ -62,6 +65,9 @@ class EditorialStudioApplicationTest {
     private ArticleProjectRepository articleProjectRepository;
 
     @Autowired
+    private DraftVersionRepository draftVersionRepository;
+
+    @Autowired
     private WorkflowEventRepository workflowEventRepository;
 
     @Autowired
@@ -94,7 +100,7 @@ class EditorialStudioApplicationTest {
                 String.class);
 
         Assertions.assertEquals(5, editorialTables);
-        Assertions.assertEquals("2", appliedMigration);
+        Assertions.assertEquals("3", appliedMigration);
     }
 
     @Test
@@ -212,11 +218,68 @@ class EditorialStudioApplicationTest {
         Assertions.assertEquals("Poza zakresem na ten moment", events.getFirst().getComment());
     }
 
+    @Test
+    void generatesFirstDraftAndMovesProjectToDraftReady() throws Exception {
+        ArticleProject project = selectFirstProposal();
+
+        mockMvc.perform(post(
+                        "/api/article-projects/{projectId}/draft-versions/generate",
+                        project.getId())
+                        .with(admin())
+                        .with(csrf()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.articleProjectId").value(project.getId().toString()))
+                .andExpect(jsonPath("$.versionNumber").value(1))
+                .andExpect(jsonPath("$.creatorType").value("AGENT"))
+                .andExpect(jsonPath("$.simulated").value(true))
+                .andExpect(jsonPath("$.projectStatus").value("DRAFT_READY"));
+
+        ArticleProject updatedProject =
+                articleProjectRepository.findById(project.getId()).orElseThrow();
+        Assertions.assertEquals(ArticleProjectStatus.DRAFT_READY, updatedProject.getStatus());
+        Assertions.assertNotNull(updatedProject.getCurrentDraftVersionId());
+
+        DraftVersion draft = draftVersionRepository
+                .findById(updatedProject.getCurrentDraftVersionId()).orElseThrow();
+        Assertions.assertEquals(1, draft.getVersionNumber());
+        Assertions.assertEquals(DraftCreatorType.AGENT, draft.getCreatorType());
+        Assertions.assertTrue(draft.isSimulated());
+        Assertions.assertTrue(draft.getContentMarkdown().contains("Szkic demonstracyjny"));
+
+        List<WorkflowEvent> events =
+                workflowEventRepository.findAllByArticleProjectIdOrderByCreatedAtDesc(
+                        project.getId());
+        Assertions.assertEquals(2, events.size());
+        Assertions.assertTrue(events.stream().anyMatch(event ->
+                event.getAction().equals("DRAFT_GENERATED")
+                        && event.getActorName().equals(ADMIN_USERNAME)
+                        && draft.getId().equals(event.getDraftVersionId())));
+
+        mockMvc.perform(post(
+                        "/api/article-projects/{projectId}/draft-versions/generate",
+                        project.getId())
+                        .with(admin())
+                        .with(csrf()))
+                .andExpect(status().isConflict());
+        Assertions.assertEquals(1, draftVersionRepository
+                .findAllByArticleProjectIdOrderByVersionNumberDesc(project.getId()).size());
+    }
+
     private void generateProposals() throws Exception {
         mockMvc.perform(post("/api/topic-proposals/generate")
                         .with(admin())
                         .with(csrf()))
                 .andExpect(status().isCreated());
+    }
+
+    private ArticleProject selectFirstProposal() throws Exception {
+        generateProposals();
+        TopicProposal proposal = topicProposalRepository.findAll().getFirst();
+        mockMvc.perform(post("/api/topic-proposals/{proposalId}/select", proposal.getId())
+                        .with(admin())
+                        .with(csrf()))
+                .andExpect(status().isCreated());
+        return articleProjectRepository.findByTopicProposalId(proposal.getId()).orElseThrow();
     }
 
     private RequestPostProcessor admin() {

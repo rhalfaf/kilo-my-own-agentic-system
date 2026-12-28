@@ -1,0 +1,2 @@
+ALTER TABLE draft_versions
+    ADD COLUMN simulated BOOLEAN NOT NULL DEFAULT TRUE;

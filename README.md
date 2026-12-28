@@ -39,6 +39,9 @@ lokalnego developmentu.
 
 API propozycji wymaga zalogowania. Przed żądaniami zmieniającymi stan pobierz
 token CSRF przez `GET /api/csrf` i odeślij go w nagłówku wskazanym w odpowiedzi.
+Po wybraniu propozycji pierwszą wersję szkicu można utworzyć przez
+`POST /api/article-projects/{id}/draft-versions/generate`; wynik jest atrapą
+oznaczoną jako symulowana i nie powinien być publikowany.
 
 ## Testy
 

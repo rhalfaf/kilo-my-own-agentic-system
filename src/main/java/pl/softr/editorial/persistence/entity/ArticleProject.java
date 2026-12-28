@@ -73,4 +73,13 @@ public class ArticleProject {
     public Instant getUpdatedAt() {
         return updatedAt;
     }
+
+    public void attachInitialDraftVersion(UUID draftVersionId) {
+        if (status != ArticleProjectStatus.TOPIC_SELECTED || currentDraftVersionId != null) {
+            throw new IllegalStateException(
+                    "An initial draft can only be attached to a project without a draft");
+        }
+        this.currentDraftVersionId = draftVersionId;
+        this.status = ArticleProjectStatus.DRAFT_READY;
+    }
 }
