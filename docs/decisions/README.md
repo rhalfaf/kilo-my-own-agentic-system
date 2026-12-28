@@ -27,6 +27,10 @@ procesu redakcyjnego. Decyzje zapisujemy jako krótkie dokumenty ADR
 
 | ADR | Tytuł | Status | Data |
 | --- | --- | --- | --- |
-| [0001](0001-mvp-scope.md) | Zakres MVP systemu redakcyjnego | Accepted | 2026-12-27 |
+| [0001](0001-mvp-scope.md) | Zakres MVP systemu redakcyjnego | Superseded | 2026-12-27 |
 | [0002](0002-phase-1-technology-stack.md) | Stos technologiczny dla fazy pierwszej | Accepted | 2026-12-27 |
-| [0003](0003-editorial-workflow.md) | Workflow, model danych i API fazy pierwszej | Accepted | 2026-12-27 |
+| [0003](0003-editorial-workflow.md) | Workflow, model danych i API fazy pierwszej | Superseded | 2026-12-27 |
+| [0004](0004-feedback-driven-revisions.md) | Poprawki na podstawie uwag, odczyt wersji i pobranie zaakceptowanego artykułu | Accepted | 2026-12-28 |
+
+ADR 0001 i ADR 0003 są zastąpione przez ADR 0004 tylko w zakresie opisanym
+w ich nagłówkach; pozostałe ustalenia w tych dokumentach obowiązują.

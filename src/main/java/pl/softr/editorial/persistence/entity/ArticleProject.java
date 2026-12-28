@@ -109,7 +109,22 @@ public class ArticleProject {
     }
 
     public void requestChangesForCurrentDraft(UUID draftVersionId) {
-        completeHumanReview(draftVersionId, ArticleProjectStatus.CHANGES_REQUESTED);
+        requireCurrentDraft(draftVersionId);
+        if (status != ArticleProjectStatus.AWAITING_HUMAN_REVIEW
+                && status != ArticleProjectStatus.APPROVED) {
+            throw new IllegalStateException(
+                    "Changes can only be requested while awaiting human review or after approval");
+        }
+        status = ArticleProjectStatus.CHANGES_REQUESTED;
+    }
+
+    public void attachRevisedDraftVersion(UUID previousDraftVersionId, UUID newDraftVersionId) {
+        requireCurrentDraft(previousDraftVersionId);
+        if (status != ArticleProjectStatus.CHANGES_REQUESTED) {
+            throw new IllegalStateException("Project is not awaiting a requested revision");
+        }
+        this.currentDraftVersionId = newDraftVersionId;
+        this.status = ArticleProjectStatus.DRAFT_READY;
     }
 
     private void completeHumanReview(

@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -36,6 +37,8 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -148,6 +151,13 @@ class EditorialStudioApplicationTest {
     }
 
     @Test
+    void stateChangingRequestWithoutCsrfTokenIsRejected() throws Exception {
+        mockMvc.perform(post("/api/topic-proposals/generate").with(admin()))
+                .andExpect(status().isForbidden());
+        Assertions.assertEquals(0, topicProposalRepository.count());
+    }
+
+    @Test
     void generatesClearlyMarkedProposalsAndCanFilterThem() throws Exception {
         mockMvc.perform(post("/api/topic-proposals/generate")
                         .with(admin())
@@ -165,6 +175,13 @@ class EditorialStudioApplicationTest {
                         .with(admin()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalElements").value(3));
+
+        mockMvc.perform(post("/api/topic-proposals/generate")
+                        .with(admin())
+                        .with(csrf()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.length()").value(0));
+        Assertions.assertEquals(3L, topicProposalRepository.count());
     }
 
     @Test
@@ -536,6 +553,210 @@ class EditorialStudioApplicationTest {
                 .noneMatch(event -> event.getAction().equals("ARTICLE_APPROVED")
                         || event.getAction().equals("ARTICLE_REJECTED")
                         || event.getAction().equals("CHANGES_REQUESTED")));
+    }
+
+    @Test
+    void humanFeedbackCreatesNewDraftVersionAndOlderReviewsDoNotCarryOver() throws Exception {
+        ArticleProject project = createProjectWithCompletedReviews();
+        UUID previousDraftId = project.getCurrentDraftVersionId();
+        DraftVersion previousDraft = draftVersionRepository.findById(previousDraftId).orElseThrow();
+        String originalContent = previousDraft.getContentMarkdown();
+        String feedback = "Dodaj przykłady i uprość wprowadzenie.";
+
+        mockMvc.perform(post(
+                        "/api/article-projects/{projectId}/draft-versions/revise",
+                        project.getId())
+                        .with(admin())
+                        .with(csrf()))
+                .andExpect(status().isConflict());
+        Assertions.assertEquals(1, draftVersionRepository
+                .findAllByArticleProjectIdOrderByVersionNumberDesc(project.getId()).size());
+
+        mockMvc.perform(post(
+                        "/api/article-projects/{projectId}/decisions", project.getId())
+                        .with(admin())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("""
+                                {
+                                  "draftVersionId": "%s",
+                                  "decision": "REQUEST_CHANGES",
+                                  "comment": "%s"
+                                }
+                                """.formatted(previousDraftId, feedback)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.projectStatus").value("CHANGES_REQUESTED"));
+
+        mockMvc.perform(post(
+                        "/api/article-projects/{projectId}/draft-versions/revise",
+                        project.getId())
+                        .with(admin())
+                        .with(csrf()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.versionNumber").value(2))
+                .andExpect(jsonPath("$.creatorType").value("AGENT"))
+                .andExpect(jsonPath("$.simulated").value(true))
+                .andExpect(jsonPath("$.projectStatus").value("DRAFT_READY"))
+                .andExpect(jsonPath("$.contentMarkdown").value(
+                        org.hamcrest.Matchers.containsString("Symulowana rewizja")))
+                .andExpect(jsonPath("$.contentMarkdown").value(
+                        org.hamcrest.Matchers.containsString(feedback)));
+
+        ArticleProject revisedProject =
+                articleProjectRepository.findById(project.getId()).orElseThrow();
+        UUID revisedDraftId = revisedProject.getCurrentDraftVersionId();
+        Assertions.assertNotEquals(previousDraftId, revisedDraftId);
+        Assertions.assertEquals(ArticleProjectStatus.DRAFT_READY, revisedProject.getStatus());
+        Assertions.assertEquals(originalContent,
+                draftVersionRepository.findById(previousDraftId).orElseThrow()
+                        .getContentMarkdown());
+
+        DraftVersion revisedDraft = draftVersionRepository.findById(revisedDraftId).orElseThrow();
+        Assertions.assertEquals(2, revisedDraft.getVersionNumber());
+        Assertions.assertTrue(revisedDraft.isSimulated());
+        Assertions.assertEquals(2, reviewRunRepository
+                .findAllByArticleProjectIdAndDraftVersionIdOrderByCreatedAtDesc(
+                        project.getId(), previousDraftId).size());
+        Assertions.assertTrue(reviewRunRepository
+                .findAllByArticleProjectIdAndDraftVersionIdOrderByCreatedAtDesc(
+                        project.getId(), revisedDraftId).isEmpty());
+
+        List<WorkflowEvent> events =
+                workflowEventRepository.findAllByArticleProjectIdOrderByCreatedAtDesc(
+                        project.getId());
+        Assertions.assertTrue(events.stream().anyMatch(event ->
+                event.getAction().equals("CHANGES_REQUESTED")
+                        && event.getDraftVersionId().equals(previousDraftId)
+                        && event.getComment().equals(feedback)));
+        Assertions.assertTrue(events.stream().anyMatch(event ->
+                event.getAction().equals("DRAFT_REVISED")
+                        && event.getDraftVersionId().equals(revisedDraftId)
+                        && event.getActorName().equals(ADMIN_USERNAME)));
+
+        mockMvc.perform(post(
+                        "/api/article-projects/{projectId}/draft-versions/revise",
+                        project.getId())
+                        .with(admin())
+                        .with(csrf()))
+                .andExpect(status().isConflict());
+
+        mockMvc.perform(post(
+                        "/api/article-projects/{projectId}/reviews", project.getId())
+                        .with(admin())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("""
+                                {"reviewType":"EDITORIAL"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.draftVersionId").value(revisedDraftId.toString()))
+                .andExpect(jsonPath("$.projectStatus").value("IN_REVIEW"));
+    }
+
+    @Test
+    void exportRequiresApprovedVersionAndWorkCanBeResumedAfterApproval() throws Exception {
+        ArticleProject project = createProjectWithCompletedReviews();
+        UUID approvedDraftId = project.getCurrentDraftVersionId();
+
+        mockMvc.perform(post("/api/article-projects/{projectId}/exports", project.getId())
+                        .with(admin())
+                        .with(csrf()))
+                .andExpect(status().isConflict());
+
+        mockMvc.perform(post(
+                        "/api/article-projects/{projectId}/decisions", project.getId())
+                        .with(admin())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("""
+                                {"draftVersionId":"%s","decision":"APPROVE"}
+                                """.formatted(approvedDraftId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.projectStatus").value("APPROVED"));
+
+        mockMvc.perform(post("/api/article-projects/{projectId}/exports", project.getId())
+                        .with(admin())
+                        .with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("text/markdown;charset=UTF-8"))
+                .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION,
+                        org.hamcrest.Matchers.containsString("attachment")))
+                .andExpect(content().string(
+                        org.hamcrest.Matchers.containsString("Szkic demonstracyjny")));
+
+        List<WorkflowEvent> exportEvents = workflowEventRepository
+                .findAllByArticleProjectIdOrderByCreatedAtDesc(project.getId()).stream()
+                .filter(event -> event.getAction().equals("ARTICLE_EXPORTED"))
+                .toList();
+        Assertions.assertEquals(1, exportEvents.size());
+        Assertions.assertEquals(approvedDraftId, exportEvents.getFirst().getDraftVersionId());
+        Assertions.assertEquals(ADMIN_USERNAME, exportEvents.getFirst().getActorName());
+        Assertions.assertNull(exportEvents.getFirst().getComment());
+
+        mockMvc.perform(post(
+                        "/api/article-projects/{projectId}/decisions", project.getId())
+                        .with(admin())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("""
+                                {
+                                  "draftVersionId": "%s",
+                                  "decision": "REQUEST_CHANGES",
+                                  "comment": "Popraw zakończenie."
+                                }
+                                """.formatted(approvedDraftId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.projectStatus").value("CHANGES_REQUESTED"));
+
+        mockMvc.perform(post("/api/article-projects/{projectId}/exports", project.getId())
+                        .with(admin())
+                        .with(csrf()))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void projectDetailsListVersionsReviewsHistoryAndDraftContent() throws Exception {
+        ArticleProject project = createProjectWithCompletedReviews();
+        UUID draftVersionId = project.getCurrentDraftVersionId();
+
+        mockMvc.perform(get("/api/article-projects").with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(project.getId().toString()))
+                .andExpect(jsonPath("$.content[0].status").value("AWAITING_HUMAN_REVIEW"))
+                .andExpect(jsonPath("$.content[0].topic").isNotEmpty());
+
+        mockMvc.perform(get("/api/article-projects").param("status", "APPROVED").with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(0));
+
+        mockMvc.perform(get("/api/article-projects/{projectId}", project.getId())
+                        .with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(project.getId().toString()))
+                .andExpect(jsonPath("$.status").value("AWAITING_HUMAN_REVIEW"))
+                .andExpect(jsonPath("$.currentDraftVersionId").value(draftVersionId.toString()))
+                .andExpect(jsonPath("$.draftVersions.length()").value(1))
+                .andExpect(jsonPath("$.draftVersions[0].id").value(draftVersionId.toString()))
+                .andExpect(jsonPath("$.reviews.length()").value(2))
+                .andExpect(jsonPath("$.workflowEvents.length()").value(4));
+
+        mockMvc.perform(get(
+                        "/api/article-projects/{projectId}/draft-versions/{draftVersionId}",
+                        project.getId(), draftVersionId)
+                        .with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(draftVersionId.toString()))
+                .andExpect(jsonPath("$.versionNumber").value(1))
+                .andExpect(jsonPath("$.contentMarkdown").value(
+                        org.hamcrest.Matchers.containsString("Szkic demonstracyjny")))
+                .andExpect(jsonPath("$.projectStatus").value("AWAITING_HUMAN_REVIEW"));
+
+        mockMvc.perform(get(
+                        "/api/article-projects/{projectId}/draft-versions/{draftVersionId}",
+                        project.getId(), UUID.randomUUID())
+                        .with(admin()))
+                .andExpect(status().isNotFound());
     }
 
     private ArticleProject createProjectWithDraft() throws Exception {

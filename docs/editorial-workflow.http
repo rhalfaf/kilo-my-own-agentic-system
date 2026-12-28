@@ -15,7 +15,7 @@
 # Po odczytaniu listy tematów wpisz UUID wybranej propozycji w @proposalId.
 
 @baseUrl = http://localhost:8080
-@proposalId = 0eaf31e8-2ca0-46f7-b4b4-9fb07cb485fd
+@proposalId = 00000000-0000-0000-0000-000000000000
 
 ### 1. Sprawdź, czy backend działa
 GET {{baseUrl}}/actuator/health
@@ -135,9 +135,68 @@ Content-Type: application/json
 GET {{baseUrl}}/api/article-projects/{{articleProjectId}}/reviews
 Authorization: Basic {{adminUsername}} {{adminPassword}}
 
-### 10. Decyzja człowieka dla konkretnej wersji
-# Wybierz jedną decyzję: APPROVE, REJECT albo REQUEST_CHANGES.
-# REQUEST_CHANGES wymaga komentarza. Akceptacja nie publikuje artykułu.
+### 10. Człowiek przekazuje uwagi do konkretnej wersji
+# Komentarz jest wejściem dla atrapowego autora. Nie przesyłamy pliku Markdown.
+POST {{baseUrl}}/api/article-projects/{{articleProjectId}}/decisions
+Authorization: Basic {{adminUsername}} {{adminPassword}}
+X-CSRF-TOKEN: {{csrfToken}}
+Content-Type: application/json
+
+{
+  "draftVersionId": "{{draftVersionId}}",
+  "decision": "REQUEST_CHANGES",
+  "comment": "Dodaj przykłady i uprość wprowadzenie."
+}
+
+> {%
+    client.test("Uwagi zapisano dla wskazanej wersji", function () {
+        client.assert(response.status === 201, "Oczekiwano HTTP 201");
+        client.assert(response.body.draftVersionId === client.global.get("draftVersionId"),
+            "Uwagi muszą dotyczyć aktualnego szkicu");
+        client.assert(response.body.projectStatus === "CHANGES_REQUESTED",
+            "Projekt powinien oczekiwać na rewizję");
+    });
+%}
+
+### 11. Atrapa autora tworzy nową wersję na podstawie uwag
+POST {{baseUrl}}/api/article-projects/{{articleProjectId}}/draft-versions/revise
+Authorization: Basic {{adminUsername}} {{adminPassword}}
+X-CSRF-TOKEN: {{csrfToken}}
+
+> {%
+    client.test("Utworzono nową, symulowaną wersję szkicu", function () {
+        client.assert(response.status === 201, "Oczekiwano HTTP 201");
+        client.assert(response.body.versionNumber === 2,
+            "Oczekiwano drugiej wersji szkicu");
+        client.assert(response.body.simulated === true,
+            "Wynik atrapy musi być oznaczony jako symulowany");
+        client.assert(response.body.projectStatus === "DRAFT_READY",
+            "Nowa wersja powinna wrócić do statusu DRAFT_READY");
+    });
+    client.global.set("draftVersionId", response.body.id);
+%}
+
+### 12. Ponownie uruchom przegląd redakcyjny dla nowej wersji
+POST {{baseUrl}}/api/article-projects/{{articleProjectId}}/reviews
+Authorization: Basic {{adminUsername}} {{adminPassword}}
+X-CSRF-TOKEN: {{csrfToken}}
+Content-Type: application/json
+
+{
+  "reviewType": "EDITORIAL"
+}
+
+### 13. Ponownie uruchom fact-check dla nowej wersji
+POST {{baseUrl}}/api/article-projects/{{articleProjectId}}/reviews
+Authorization: Basic {{adminUsername}} {{adminPassword}}
+X-CSRF-TOKEN: {{csrfToken}}
+Content-Type: application/json
+
+{
+  "reviewType": "FACT_CHECK"
+}
+
+### 14. Człowiek akceptuje konkretną wersję po ponownych recenzjach
 POST {{baseUrl}}/api/article-projects/{{articleProjectId}}/decisions
 Authorization: Basic {{adminUsername}} {{adminPassword}}
 X-CSRF-TOKEN: {{csrfToken}}
@@ -146,13 +205,32 @@ Content-Type: application/json
 {
   "draftVersionId": "{{draftVersionId}}",
   "decision": "APPROVE",
-  "comment": "Zatwierdzam tę wersję."
+  "comment": "Zatwierdzam zrewidowaną wersję."
 }
 
+### 15. Listuj projekty artykułów
+GET {{baseUrl}}/api/article-projects?status=APPROVED&page=0&size=20
+Authorization: Basic {{adminUsername}} {{adminPassword}}
+
+### 16. Pobierz projekt z wersjami, recenzjami i historią zdarzeń
+GET {{baseUrl}}/api/article-projects/{{articleProjectId}}
+Authorization: Basic {{adminUsername}} {{adminPassword}}
+
+### 17. Wyświetl treść konkretnej wersji szkicu
+# Podgląd nie jest pobraniem ani publikacją.
+GET {{baseUrl}}/api/article-projects/{{articleProjectId}}/draft-versions/{{draftVersionId}}
+Authorization: Basic {{adminUsername}} {{adminPassword}}
+
+### 18. Pobierz zaakceptowaną wersję jako plik Markdown
+# Działa tylko, gdy aktualna wersja jest zatwierdzona. Aplikacja nie publikuje artykułu.
+POST {{baseUrl}}/api/article-projects/{{articleProjectId}}/exports
+Authorization: Basic {{adminUsername}} {{adminPassword}}
+X-CSRF-TOKEN: {{csrfToken}}
+
 > {%
-    client.test("Decyzja dotyczy wskazanej wersji", function () {
-        client.assert(response.status === 201, "Oczekiwano HTTP 201");
-        client.assert(response.body.draftVersionId === client.global.get("draftVersionId"),
-            "Decyzja musi wskazywać aktualny szkic");
+    client.test("Pobrano zaakceptowaną wersję", function () {
+        client.assert(response.status === 200, "Oczekiwano HTTP 200");
+        client.assert(response.headers.valueOf("Content-Disposition") !== null,
+            "Odpowiedź powinna być załącznikiem");
     });
 %}

@@ -1,8 +1,9 @@
 # Editorial Studio
 
 Osobna aplikacja do przygotowywania i weryfikacji artykułów. Projekt jest w
-trakcie rozwoju; backend obsługuje obecnie propozycje tematów, szkic i
-symulowane recenzje. Wyniki atrap nie są zweryfikowane i wymagają decyzji
+trakcie rozwoju; backend obsługuje obecnie propozycje tematów, szkic,
+symulowane recenzje, decyzje człowieka, rewizję na podstawie uwag oraz pobranie
+zaakceptowanej wersji. Wyniki atrap nie są zweryfikowane i wymagają decyzji
 człowieka.
 
 ## Wymagania
@@ -55,12 +56,27 @@ Człowiek może wtedy wysłać decyzję przez
 `decision`: `APPROVE`, `REJECT` lub `REQUEST_CHANGES`. Żądanie zmian wymaga
 komentarza. Akceptacja nie publikuje artykułu.
 
+Po `REQUEST_CHANGES` uwagi są przekazywane atrapie autora przez
+`POST /api/article-projects/{id}/draft-versions/revise`, która tworzy kolejną
+wersję szkicu bez wgrywania pliku. Obecna atrapa nie wprowadza rzeczywistych
+zmian merytorycznych; nowa wersja jest oznaczona jako symulowana i wymaga
+ponownych recenzji. Po akceptacji można wznowić pracę kolejnym `REQUEST_CHANGES`.
+
+Projekty, ich wersje, recenzje i historię zdarzeń odczytują
+`GET /api/article-projects`, `GET /api/article-projects/{id}` oraz
+`GET /api/article-projects/{id}/draft-versions/{versionId}`.
+
+Zaakceptowaną, aktualną wersję można pobrać przez
+`POST /api/article-projects/{id}/exports`. Pobranie zapisuje zdarzenie w historii
+i nie publikuje artykułu.
+
 ## Testy
 
 ```powershell
 .\mvnw.cmd test
 ```
 
+Testy jednostkowe sprawdzają dozwolone i niedozwolone przejścia statusów.
 Test integracyjny uruchamia PostgreSQL w Testcontainers i sprawdza wykonanie
-migracji Flyway. Po zakończeniu pracy zatrzymaj bazę poleceniem
+migracji Flyway. Przykładowe żądania API są w `docs/editorial-workflow.http`. Po zakończeniu pracy zatrzymaj bazę poleceniem
 `docker compose down`; dane zostaną zachowane w wolumenie.

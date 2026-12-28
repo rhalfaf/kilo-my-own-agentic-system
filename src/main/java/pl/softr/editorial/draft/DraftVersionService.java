@@ -42,7 +42,7 @@ public class DraftVersionService {
 
     @Transactional
     public DraftVersionResponse generateInitialDraft(UUID articleProjectId, String actorName) {
-        ArticleProject project = articleProjectRepository.findById(articleProjectId)
+        ArticleProject project = articleProjectRepository.findByIdForUpdate(articleProjectId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Article project not found"));
         if (project.getStatus() != ArticleProjectStatus.TOPIC_SELECTED

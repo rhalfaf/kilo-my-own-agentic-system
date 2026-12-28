@@ -1,7 +1,11 @@
 # ADR 0001: Zakres MVP systemu redakcyjnego
 
-- **Status:** Accepted
+- **Status:** Superseded
 - **Data:** 2026-12-27
+- **Zastąpiony przez:** [ADR 0004](0004-feedback-driven-revisions.md) w zakresie
+  punktu 5 procesu: człowiek nie wprowadza poprawek samodzielnie, tylko przekazuje
+  uwagi, na podstawie których agent tworzy nową wersję. Pozostały zakres MVP
+  pozostaje aktualny.
 
 ## Kontekst
 

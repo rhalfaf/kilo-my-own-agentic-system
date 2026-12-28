@@ -51,9 +51,14 @@ public class HumanDecisionService {
         ArticleProject project = articleProjectRepository.findByIdForUpdate(articleProjectId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Article project not found"));
-        if (project.getStatus() != ArticleProjectStatus.AWAITING_HUMAN_REVIEW) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT, "The project is not awaiting human review");
+        boolean awaitingHumanReview =
+                project.getStatus() == ArticleProjectStatus.AWAITING_HUMAN_REVIEW;
+        boolean resumingApprovedArticle = project.getStatus() == ArticleProjectStatus.APPROVED
+                && request.decision() == HumanDecision.REQUEST_CHANGES;
+        if (!awaitingHumanReview && !resumingApprovedArticle) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "A decision requires a project awaiting human review; "
+                            + "only a change request can resume an approved article");
         }
 
         UUID currentDraftVersionId = project.getCurrentDraftVersionId();

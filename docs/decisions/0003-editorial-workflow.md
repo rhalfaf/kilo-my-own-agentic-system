@@ -1,7 +1,11 @@
 # ADR 0003: Workflow, model danych i API fazy pierwszej
 
-- **Status:** Accepted
+- **Status:** Superseded
 - **Data:** 2026-12-27
+- **Zastąpiony przez:** [ADR 0004](0004-feedback-driven-revisions.md) w zakresie
+  sposobu wprowadzania poprawek, pobierania i odczytu wersji oraz powiązanych
+  endpointów API. Pozostała treść (statusy, model danych, pozostałe niezmienniki)
+  pozostaje aktualna.
 
 ## Kontekst
 

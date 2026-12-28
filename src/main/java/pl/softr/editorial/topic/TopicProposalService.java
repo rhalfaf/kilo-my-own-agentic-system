@@ -41,6 +41,7 @@ public class TopicProposalService {
     @Transactional
     public List<TopicProposalResponse> generateProposals() {
         List<TopicProposal> proposals = generator.generate().stream()
+                .filter(suggestion -> !topicProposalRepository.existsByTopic(suggestion.topic()))
                 .map(suggestion -> new TopicProposal(
                         UUID.randomUUID(),
                         suggestion.topic(),
@@ -110,7 +111,7 @@ public class TopicProposalService {
     }
 
     private TopicProposal findProposal(UUID proposalId) {
-        return topicProposalRepository.findById(proposalId)
+        return topicProposalRepository.findByIdForUpdate(proposalId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Topic proposal not found"));
     }
