@@ -100,9 +100,31 @@ public class ArticleProject {
         status = ArticleProjectStatus.AWAITING_HUMAN_REVIEW;
     }
 
+    public void approveCurrentDraft(UUID draftVersionId) {
+        completeHumanReview(draftVersionId, ArticleProjectStatus.APPROVED);
+    }
+
+    public void rejectCurrentDraft(UUID draftVersionId) {
+        completeHumanReview(draftVersionId, ArticleProjectStatus.REJECTED);
+    }
+
+    public void requestChangesForCurrentDraft(UUID draftVersionId) {
+        completeHumanReview(draftVersionId, ArticleProjectStatus.CHANGES_REQUESTED);
+    }
+
+    private void completeHumanReview(
+            UUID draftVersionId,
+            ArticleProjectStatus decisionStatus) {
+        requireCurrentDraft(draftVersionId);
+        if (status != ArticleProjectStatus.AWAITING_HUMAN_REVIEW) {
+            throw new IllegalStateException("Project is not awaiting human review");
+        }
+        this.status = decisionStatus;
+    }
+
     private void requireCurrentDraft(UUID draftVersionId) {
         if (currentDraftVersionId == null || !currentDraftVersionId.equals(draftVersionId)) {
-            throw new IllegalStateException("Review must target the current draft version");
+            throw new IllegalStateException("Operation must target the current draft version");
         }
     }
 }

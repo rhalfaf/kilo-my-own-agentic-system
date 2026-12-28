@@ -88,6 +88,7 @@ X-CSRF-TOKEN: {{csrfToken}}
         client.assert(response.body.projectStatus === "DRAFT_READY",
             "Projekt powinien mieć status DRAFT_READY");
     });
+    client.global.set("draftVersionId", response.body.id);
 %}
 
 ### 7. Uruchom symulowany przegląd redakcyjny
@@ -133,3 +134,25 @@ Content-Type: application/json
 ### 9. Pobierz zapisane raporty recenzji
 GET {{baseUrl}}/api/article-projects/{{articleProjectId}}/reviews
 Authorization: Basic {{adminUsername}} {{adminPassword}}
+
+### 10. Decyzja człowieka dla konkretnej wersji
+# Wybierz jedną decyzję: APPROVE, REJECT albo REQUEST_CHANGES.
+# REQUEST_CHANGES wymaga komentarza. Akceptacja nie publikuje artykułu.
+POST {{baseUrl}}/api/article-projects/{{articleProjectId}}/decisions
+Authorization: Basic {{adminUsername}} {{adminPassword}}
+X-CSRF-TOKEN: {{csrfToken}}
+Content-Type: application/json
+
+{
+  "draftVersionId": "{{draftVersionId}}",
+  "decision": "APPROVE",
+  "comment": "Zatwierdzam tę wersję."
+}
+
+> {%
+    client.test("Decyzja dotyczy wskazanej wersji", function () {
+        client.assert(response.status === 201, "Oczekiwano HTTP 201");
+        client.assert(response.body.draftVersionId === client.global.get("draftVersionId"),
+            "Decyzja musi wskazywać aktualny szkic");
+    });
+%}

@@ -375,8 +375,189 @@ class EditorialStudioApplicationTest {
         Assertions.assertEquals(1, reviewRunRepository.count());
     }
 
+    @Test
+    void humanCanApproveReviewedCurrentVersionAndDecisionIsAudited() throws Exception {
+        ArticleProject project = createProjectWithCompletedReviews();
+        UUID draftVersionId = project.getCurrentDraftVersionId();
+        String decisionBody = """
+                {
+                  "draftVersionId": "%s",
+                  "decision": "APPROVE",
+                  "comment": "Zatwierdzam tę wersję."
+                }
+                """.formatted(draftVersionId);
+
+        mockMvc.perform(post(
+                        "/api/article-projects/{projectId}/decisions", project.getId())
+                        .with(admin())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content(decisionBody))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.draftVersionId").value(draftVersionId.toString()))
+                .andExpect(jsonPath("$.decision").value("APPROVE"))
+                .andExpect(jsonPath("$.projectStatus").value("APPROVED"))
+                .andExpect(jsonPath("$.actorName").value(ADMIN_USERNAME))
+                .andExpect(jsonPath("$.comment").value("Zatwierdzam tę wersję."));
+
+        Assertions.assertEquals(ArticleProjectStatus.APPROVED,
+                articleProjectRepository.findById(project.getId()).orElseThrow().getStatus());
+        List<WorkflowEvent> events =
+                workflowEventRepository.findAllByArticleProjectIdOrderByCreatedAtDesc(
+                        project.getId());
+        WorkflowEvent decisionEvent = events.stream()
+                .filter(event -> event.getAction().equals("ARTICLE_APPROVED"))
+                .findFirst()
+                .orElseThrow();
+        Assertions.assertEquals(ADMIN_USERNAME, decisionEvent.getActorName());
+        Assertions.assertEquals(draftVersionId, decisionEvent.getDraftVersionId());
+        Assertions.assertEquals("Zatwierdzam tę wersję.", decisionEvent.getComment());
+
+        mockMvc.perform(post(
+                        "/api/article-projects/{projectId}/decisions", project.getId())
+                        .with(admin())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content(decisionBody))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void humanCanRejectArticleOrRequestChanges() throws Exception {
+        ArticleProject rejectedProject = createProjectWithCompletedReviews();
+        UUID rejectedDraftId = rejectedProject.getCurrentDraftVersionId();
+        mockMvc.perform(post(
+                        "/api/article-projects/{projectId}/decisions", rejectedProject.getId())
+                        .with(admin())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("""
+                                {
+                                  "draftVersionId": "%s",
+                                  "decision": "REJECT",
+                                  "comment": "Artykuł nie pasuje do kierunku publikacji."
+                                }
+                                """.formatted(rejectedDraftId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.projectStatus").value("REJECTED"))
+                .andExpect(jsonPath("$.decision").value("REJECT"));
+
+        ArticleProject changesProject = createProjectWithCompletedReviews();
+        UUID changesDraftId = changesProject.getCurrentDraftVersionId();
+        mockMvc.perform(post(
+                        "/api/article-projects/{projectId}/decisions", changesProject.getId())
+                        .with(admin())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("""
+                                {
+                                  "draftVersionId": "%s",
+                                  "decision": "REQUEST_CHANGES",
+                                  "comment": "Uzupełnij przykłady i doprecyzuj wprowadzenie."
+                                }
+                                """.formatted(changesDraftId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.projectStatus").value("CHANGES_REQUESTED"))
+                .andExpect(jsonPath("$.decision").value("REQUEST_CHANGES"));
+
+        Assertions.assertEquals(ArticleProjectStatus.REJECTED,
+                articleProjectRepository.findById(rejectedProject.getId()).orElseThrow()
+                        .getStatus());
+        Assertions.assertEquals(ArticleProjectStatus.CHANGES_REQUESTED,
+                articleProjectRepository.findById(changesProject.getId()).orElseThrow()
+                        .getStatus());
+    }
+
+    @Test
+    void humanDecisionRequiresBothReviewsCurrentVersionAndChangeComment() throws Exception {
+        ArticleProject project = createProjectWithDraft();
+        UUID currentDraftVersionId = project.getCurrentDraftVersionId();
+
+        mockMvc.perform(post(
+                        "/api/article-projects/{projectId}/decisions", project.getId())
+                        .with(admin())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("""
+                                {
+                                  "draftVersionId": "%s",
+                                  "decision": "APPROVE"
+                                }
+                                """.formatted(currentDraftVersionId)))
+                .andExpect(status().isConflict());
+
+        submitReview(project.getId(), "EDITORIAL");
+        mockMvc.perform(post(
+                        "/api/article-projects/{projectId}/decisions", project.getId())
+                        .with(admin())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("""
+                                {
+                                  "draftVersionId": "%s",
+                                  "decision": "APPROVE"
+                                }
+                                """.formatted(currentDraftVersionId)))
+                .andExpect(status().isConflict());
+
+        submitReview(project.getId(), "FACT_CHECK");
+        String staleVersionDecision = """
+                {
+                  "draftVersionId": "%s",
+                  "decision": "APPROVE"
+                }
+                """.formatted(UUID.randomUUID());
+        mockMvc.perform(post(
+                        "/api/article-projects/{projectId}/decisions", project.getId())
+                        .with(admin())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content(staleVersionDecision))
+                .andExpect(status().isConflict());
+
+        mockMvc.perform(post(
+                        "/api/article-projects/{projectId}/decisions", project.getId())
+                        .with(admin())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("""
+                                {
+                                  "draftVersionId": "%s",
+                                  "decision": "REQUEST_CHANGES"
+                                }
+                                """.formatted(currentDraftVersionId)))
+                .andExpect(status().isBadRequest());
+
+        Assertions.assertEquals(ArticleProjectStatus.AWAITING_HUMAN_REVIEW,
+                articleProjectRepository.findById(project.getId()).orElseThrow().getStatus());
+        Assertions.assertTrue(workflowEventRepository
+                .findAllByArticleProjectIdOrderByCreatedAtDesc(project.getId())
+                .stream()
+                .noneMatch(event -> event.getAction().equals("ARTICLE_APPROVED")
+                        || event.getAction().equals("ARTICLE_REJECTED")
+                        || event.getAction().equals("CHANGES_REQUESTED")));
+    }
+
     private ArticleProject createProjectWithDraft() throws Exception {
         return createDraftForProject(selectFirstProposal());
+    }
+
+    private ArticleProject createProjectWithCompletedReviews() throws Exception {
+        ArticleProject project = createProjectWithDraft();
+        submitReview(project.getId(), "EDITORIAL");
+        submitReview(project.getId(), "FACT_CHECK");
+        return articleProjectRepository.findById(project.getId()).orElseThrow();
+    }
+
+    private void submitReview(UUID projectId, String reviewType) throws Exception {
+        mockMvc.perform(post("/api/article-projects/{projectId}/reviews", projectId)
+                        .with(admin())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("""
+                                {"reviewType":"%s"}
+                                """.formatted(reviewType)))
+                .andExpect(status().isCreated());
     }
 
     private ArticleProject createDraftForProject(ArticleProject project) throws Exception {

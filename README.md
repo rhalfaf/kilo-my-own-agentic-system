@@ -50,6 +50,11 @@ wersji i oznaczony jako symulowany. Dopiero po obu recenzjach projekt przechodzi
 do `AWAITING_HUMAN_REVIEW`. Raporty można pobrać przez
 `GET /api/article-projects/{id}/reviews`.
 
+Człowiek może wtedy wysłać decyzję przez
+`POST /api/article-projects/{id}/decisions`, podając `draftVersionId` oraz
+`decision`: `APPROVE`, `REJECT` lub `REQUEST_CHANGES`. Żądanie zmian wymaga
+komentarza. Akceptacja nie publikuje artykułu.
+
 ## Testy
 
 ```powershell
