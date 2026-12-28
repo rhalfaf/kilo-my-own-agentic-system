@@ -6,6 +6,7 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.UpdateTimestamp;
@@ -16,7 +17,11 @@ import java.util.Map;
 import java.util.UUID;
 
 @Entity
-@Table(name = "review_runs")
+@Table(name = "review_runs", uniqueConstraints = {
+        @UniqueConstraint(
+                name = "uq_review_runs_project_version_type",
+                columnNames = {"article_project_id", "draft_version_id", "review_type"})
+})
 public class ReviewRun {
     @Id
     private UUID id;

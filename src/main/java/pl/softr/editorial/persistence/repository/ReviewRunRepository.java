@@ -10,4 +10,6 @@ public interface ReviewRunRepository extends JpaRepository<ReviewRun, UUID> {
     List<ReviewRun> findAllByArticleProjectIdAndDraftVersionIdOrderByCreatedAtDesc(
             UUID articleProjectId,
             UUID draftVersionId);
+
+    List<ReviewRun> findAllByArticleProjectIdOrderByCreatedAtDesc(UUID articleProjectId);
 }

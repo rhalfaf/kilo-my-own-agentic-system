@@ -1,0 +1,135 @@
+### Editorial Studio — przykładowy przepływ API
+#
+# W IntelliJ IDEA wybierz Run with → Add Environment to Private File…
+# i dodaj środowisko "local" z danymi administratora:
+# {
+#   "local": {
+#     "adminUsername": "admin",
+#     "adminPassword": "twoje-lokalne-haslo"
+#   }
+# }
+# Prywatny plik środowiska HTTP Client jest ignorowany przez Git.
+#
+# Uruchamiaj żądania po kolei. Żądanie 2 zapisuje token jako zmienną;
+# każde żądanie POST wysyła go jawnie w nagłówku X-CSRF-TOKEN.
+# Po odczytaniu listy tematów wpisz UUID wybranej propozycji w @proposalId.
+
+@baseUrl = http://localhost:8080
+@proposalId = 0eaf31e8-2ca0-46f7-b4b4-9fb07cb485fd
+
+### 1. Sprawdź, czy backend działa
+GET {{baseUrl}}/actuator/health
+
+### 2. Pobierz token CSRF
+GET {{baseUrl}}/api/csrf
+Authorization: Basic {{adminUsername}} {{adminPassword}}
+
+> {%
+    client.global.set("csrfToken", response.body.token);
+    client.log("Zapisano token CSRF do zmiennej csrfToken");
+%}
+
+### 3. Wygeneruj przykładowe propozycje tematów
+POST {{baseUrl}}/api/topic-proposals/generate
+Authorization: Basic {{adminUsername}} {{adminPassword}}
+X-CSRF-TOKEN: {{csrfToken}}
+
+> {%
+    client.test("Propozycje zostały utworzone", function () {
+        client.assert(response.status === 201, "Oczekiwano HTTP 201");
+        client.assert(Array.isArray(response.body), "Odpowiedź powinna być listą");
+    });
+%}
+
+### 4. Przejrzyj propozycje oczekujące na decyzję
+GET {{baseUrl}}/api/topic-proposals?status=PROPOSED&page=0&size=20
+Authorization: Basic {{adminUsername}} {{adminPassword}}
+
+### 5a. OPCJONALNIE: odrzuć propozycję zamiast ją wybierać
+# Ustaw @proposalId na UUID propozycji z odpowiedzi powyżej.
+# Po odrzuceniu tej propozycji nie wykonuj dla niej żądania 5b ani 6.
+POST {{baseUrl}}/api/topic-proposals/{{proposalId}}/reject
+Authorization: Basic {{adminUsername}} {{adminPassword}}
+X-CSRF-TOKEN: {{csrfToken}}
+Content-Type: application/json
+
+{
+  "comment": "Temat poza zakresem bieżącego planu redakcyjnego."
+}
+
+### 5b. Człowiek wybiera propozycję i tworzy projekt artykułu
+# Wybierz UUID z listy w żądaniu 4 i wpisz go w @proposalId powyżej.
+# Jeśli wcześniej odrzuciłeś propozycję, wybierz inną.
+POST {{baseUrl}}/api/topic-proposals/{{proposalId}}/select
+Authorization: Basic {{adminUsername}} {{adminPassword}}
+X-CSRF-TOKEN: {{csrfToken}}
+
+> {%
+    client.test("Projekt artykułu został utworzony", function () {
+        client.assert(response.status === 201, "Oczekiwano HTTP 201");
+        client.assert(response.body.projectStatus === "TOPIC_SELECTED",
+            "Projekt powinien mieć status TOPIC_SELECTED");
+    });
+    client.global.set("articleProjectId", response.body.articleProjectId);
+    client.log("ID projektu: " + response.body.articleProjectId);
+%}
+
+### 6. Wygeneruj pierwszą, symulowaną wersję szkicu
+# Wymaga pomyślnego wykonania żądania 5b w tej samej sesji IntelliJ.
+POST {{baseUrl}}/api/article-projects/{{articleProjectId}}/draft-versions/generate
+Authorization: Basic {{adminUsername}} {{adminPassword}}
+X-CSRF-TOKEN: {{csrfToken}}
+
+> {%
+    client.test("Szkic został utworzony jako symulowany", function () {
+        client.assert(response.status === 201, "Oczekiwano HTTP 201");
+        client.assert(response.body.simulated === true,
+            "Wynik atrapy musi być oznaczony jako symulowany");
+        client.assert(response.body.projectStatus === "DRAFT_READY",
+            "Projekt powinien mieć status DRAFT_READY");
+    });
+%}
+
+### 7. Uruchom symulowany przegląd redakcyjny
+POST {{baseUrl}}/api/article-projects/{{articleProjectId}}/reviews
+Authorization: Basic {{adminUsername}} {{adminPassword}}
+X-CSRF-TOKEN: {{csrfToken}}
+Content-Type: application/json
+
+{
+  "reviewType": "EDITORIAL"
+}
+
+> {%
+    client.test("Przegląd redakcyjny jest symulowany", function () {
+        client.assert(response.status === 201, "Oczekiwano HTTP 201");
+        client.assert(response.body.simulated === true,
+            "Wynik atrapy musi być oznaczony jako symulowany");
+        client.assert(response.body.projectStatus === "IN_REVIEW",
+            "Po pierwszej recenzji projekt powinien mieć status IN_REVIEW");
+    });
+%}
+
+### 8. Uruchom symulowany fact-check
+POST {{baseUrl}}/api/article-projects/{{articleProjectId}}/reviews
+Authorization: Basic {{adminUsername}} {{adminPassword}}
+X-CSRF-TOKEN: {{csrfToken}}
+Content-Type: application/json
+
+{
+  "reviewType": "FACT_CHECK"
+}
+
+> {%
+    client.test("Fact-check nie oznacza faktów jako zweryfikowanych", function () {
+        client.assert(response.status === 201, "Oczekiwano HTTP 201");
+        client.assert(response.body.simulated === true,
+            "Wynik atrapy musi być oznaczony jako symulowany");
+        client.assert(response.body.projectStatus === "AWAITING_HUMAN_REVIEW",
+            "Po obu recenzjach projekt powinien czekać na człowieka");
+    });
+%}
+
+### 9. Pobierz zapisane raporty recenzji
+GET {{baseUrl}}/api/article-projects/{{articleProjectId}}/reviews
+Authorization: Basic {{adminUsername}} {{adminPassword}}

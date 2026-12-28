@@ -82,4 +82,27 @@ public class ArticleProject {
         this.currentDraftVersionId = draftVersionId;
         this.status = ArticleProjectStatus.DRAFT_READY;
     }
+
+    public void startReviewForCurrentDraft(UUID draftVersionId) {
+        requireCurrentDraft(draftVersionId);
+        if (status == ArticleProjectStatus.DRAFT_READY) {
+            status = ArticleProjectStatus.IN_REVIEW;
+        } else if (status != ArticleProjectStatus.IN_REVIEW) {
+            throw new IllegalStateException("Project is not available for review");
+        }
+    }
+
+    public void markAwaitingHumanReview(UUID draftVersionId) {
+        requireCurrentDraft(draftVersionId);
+        if (status != ArticleProjectStatus.IN_REVIEW) {
+            throw new IllegalStateException("Project is not currently in review");
+        }
+        status = ArticleProjectStatus.AWAITING_HUMAN_REVIEW;
+    }
+
+    private void requireCurrentDraft(UUID draftVersionId) {
+        if (currentDraftVersionId == null || !currentDraftVersionId.equals(draftVersionId)) {
+            throw new IllegalStateException("Review must target the current draft version");
+        }
+    }
 }

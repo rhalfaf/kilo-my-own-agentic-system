@@ -10,6 +10,8 @@ import java.util.UUID;
 public interface DraftVersionRepository extends JpaRepository<DraftVersion, UUID> {
     List<DraftVersion> findAllByArticleProjectIdOrderByVersionNumberDesc(UUID articleProjectId);
 
+    Optional<DraftVersion> findByIdAndArticleProjectId(UUID id, UUID articleProjectId);
+
     Optional<DraftVersion> findByArticleProjectIdAndVersionNumber(
             UUID articleProjectId,
             int versionNumber);

@@ -18,11 +18,13 @@ import pl.softr.editorial.persistence.entity.ArticleProject;
 import pl.softr.editorial.persistence.entity.ArticleProjectStatus;
 import pl.softr.editorial.persistence.entity.DraftCreatorType;
 import pl.softr.editorial.persistence.entity.DraftVersion;
+import pl.softr.editorial.persistence.entity.ReviewRun;
 import pl.softr.editorial.persistence.entity.TopicProposal;
 import pl.softr.editorial.persistence.entity.TopicProposalStatus;
 import pl.softr.editorial.persistence.entity.WorkflowEvent;
 import pl.softr.editorial.persistence.repository.ArticleProjectRepository;
 import pl.softr.editorial.persistence.repository.DraftVersionRepository;
+import pl.softr.editorial.persistence.repository.ReviewRunRepository;
 import pl.softr.editorial.persistence.repository.TopicProposalRepository;
 import pl.softr.editorial.persistence.repository.WorkflowEventRepository;
 
@@ -68,6 +70,9 @@ class EditorialStudioApplicationTest {
     private DraftVersionRepository draftVersionRepository;
 
     @Autowired
+    private ReviewRunRepository reviewRunRepository;
+
+    @Autowired
     private WorkflowEventRepository workflowEventRepository;
 
     @Autowired
@@ -100,7 +105,7 @@ class EditorialStudioApplicationTest {
                 String.class);
 
         Assertions.assertEquals(5, editorialTables);
-        Assertions.assertEquals("3", appliedMigration);
+        Assertions.assertEquals("4", appliedMigration);
     }
 
     @Test
@@ -263,6 +268,125 @@ class EditorialStudioApplicationTest {
                 .andExpect(status().isConflict());
         Assertions.assertEquals(1, draftVersionRepository
                 .findAllByArticleProjectIdOrderByVersionNumberDesc(project.getId()).size());
+    }
+
+    @Test
+    void completesEditorialAndFactCheckReviewsBeforeHumanReview() throws Exception {
+        ArticleProject project = createProjectWithDraft();
+        UUID draftVersionId = project.getCurrentDraftVersionId();
+
+        mockMvc.perform(post(
+                        "/api/article-projects/{projectId}/reviews", project.getId())
+                        .with(admin())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("""
+                                {"reviewType":"EDITORIAL"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.reviewType").value("EDITORIAL"))
+                .andExpect(jsonPath("$.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.simulated").value(true))
+                .andExpect(jsonPath("$.report.summary").isNotEmpty())
+                .andExpect(jsonPath("$.report.findings").isArray())
+                .andExpect(jsonPath("$.projectStatus").value("IN_REVIEW"));
+
+        Assertions.assertEquals(ArticleProjectStatus.IN_REVIEW,
+                articleProjectRepository.findById(project.getId()).orElseThrow().getStatus());
+
+        mockMvc.perform(post(
+                        "/api/article-projects/{projectId}/reviews", project.getId())
+                        .with(admin())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("""
+                                {"reviewType":"FACT_CHECK"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.reviewType").value("FACT_CHECK"))
+                .andExpect(jsonPath("$.simulated").value(true))
+                .andExpect(jsonPath("$.report.summary").value(
+                        org.hamcrest.Matchers.containsString("nie zweryfikowała")))
+                .andExpect(jsonPath("$.report.findings[0].status").value("NOT_VERIFIED"))
+                .andExpect(jsonPath("$.projectStatus").value("AWAITING_HUMAN_REVIEW"));
+
+        List<ReviewRun> reviewRuns =
+                reviewRunRepository.findAllByArticleProjectIdAndDraftVersionIdOrderByCreatedAtDesc(
+                        project.getId(), draftVersionId);
+        Assertions.assertEquals(2, reviewRuns.size());
+        Assertions.assertTrue(reviewRuns.stream().allMatch(ReviewRun::isSimulated));
+        Assertions.assertTrue(reviewRuns.stream()
+                .allMatch(run -> run.getDraftVersionId().equals(draftVersionId)));
+
+        List<WorkflowEvent> events =
+                workflowEventRepository.findAllByArticleProjectIdOrderByCreatedAtDesc(
+                        project.getId());
+        Assertions.assertTrue(events.stream().anyMatch(event ->
+                event.getAction().equals("EDITORIAL_REVIEW_COMPLETED")
+                        && event.getActorName().equals(ADMIN_USERNAME)
+                        && event.getDraftVersionId().equals(draftVersionId)));
+        Assertions.assertTrue(events.stream().anyMatch(event ->
+                event.getAction().equals("FACT_CHECK_REVIEW_COMPLETED")
+                        && event.getActorName().equals(ADMIN_USERNAME)
+                        && event.getDraftVersionId().equals(draftVersionId)));
+
+        mockMvc.perform(get("/api/article-projects/{projectId}/reviews", project.getId())
+                        .with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2));
+    }
+
+    @Test
+    void reviewsCannotRunBeforeDraftAndCannotBeRepeatedForSameVersion() throws Exception {
+        ArticleProject project = selectFirstProposal();
+
+        mockMvc.perform(post(
+                        "/api/article-projects/{projectId}/reviews", project.getId())
+                        .with(admin())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("""
+                                {"reviewType":"EDITORIAL"}
+                                """))
+                .andExpect(status().isConflict());
+        Assertions.assertEquals(0, reviewRunRepository.count());
+
+        project = createDraftForProject(project);
+        ArticleProject projectWithDraft = project;
+        var editorialRequest = post(
+                "/api/article-projects/{projectId}/reviews", projectWithDraft.getId())
+                .with(admin())
+                .with(csrf())
+                .contentType("application/json")
+                .content("""
+                        {"reviewType":"EDITORIAL"}
+                        """);
+        mockMvc.perform(editorialRequest).andExpect(status().isCreated());
+
+        mockMvc.perform(post(
+                        "/api/article-projects/{projectId}/reviews", projectWithDraft.getId())
+                        .with(admin())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("""
+                                {"reviewType":"EDITORIAL"}
+                                """))
+                .andExpect(status().isConflict());
+        Assertions.assertEquals(1, reviewRunRepository.count());
+    }
+
+    private ArticleProject createProjectWithDraft() throws Exception {
+        return createDraftForProject(selectFirstProposal());
+    }
+
+    private ArticleProject createDraftForProject(ArticleProject project) throws Exception {
+        mockMvc.perform(post(
+                        "/api/article-projects/{projectId}/draft-versions/generate",
+                        project.getId())
+                        .with(admin())
+                        .with(csrf()))
+                .andExpect(status().isCreated());
+        return articleProjectRepository.findById(project.getId()).orElseThrow();
     }
 
     private void generateProposals() throws Exception {
